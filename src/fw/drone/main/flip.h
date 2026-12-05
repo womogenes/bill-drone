@@ -18,6 +18,10 @@ typedef struct {
     float ref_accel, ref_rate, ref_lead, track_slack;
     // The attitude law tracking it: track_kp (1/s) the tilt error into rate, no faster than it can brake from (sqrt(2 brake angle)) nor max_rate; track_heading (1/s) the heading's; track_roll, track_pitch and track_yaw (1/s) the rate errors into angular accelerations.
     float track_kp, brake, max_rate, track_heading, track_roll, track_pitch, track_yaw;
+    // The most of the weight the collective asks while the turn tilts it (it asks the weight over the tilt's cosine up to this): past it the thrust only speeds the drone sideways, and the rotors' in-plane force on that speed pitches it (sw/sim/models/NOTES.md "The burst's sideways speed").
+    float lift;
+    // The share of INDI's pitch estimate the burst takes while it owns the motors, whatever indi_pitch gives the hold: the estimate holds whatever moment the hold was carrying at the start (a CoM offset, the wind on the rotors) and the rotors' in-plane force as the turn builds speed (sw/sim/models/NOTES.md "INDI in the burst's pitch").
+    float pitch_indi;
 } FlipParams;
 
 extern const FlipParams flip_defaults;
@@ -45,8 +49,9 @@ typedef struct {
 // The authority the burst and the recovery allocate with: angular acceleration (rad/s²) per newton of differential thrust (roll, FLIP_ROLL_AUTHORITY), per newton of collective per radian of common tilt (pitch, FLIP_PITCH_AUTHORITY), per newton per radian of differential tilt (yaw, the airframe's: settings.def yaw_authority); and the weight (N).
 // indi and unmodeled: per axis (roll, pitch, yaw) the share INDI takes (0 = off) of the unmodeled angular acceleration it found on the airframe's model (indi.h; rad/s²), which the allocation takes off what it is asked; the rotors' gyroscopic feedforwards (gyro_ff in pitch, yaw_ff in yaw) give way by the same share, as the measured acceleration has them.
 // predicted: the servos' dead-time predictor's change in pitch (radians) and pitch rate (rad/s) at the share taken now (indi.h indi_predict, settings.def pitch_predict), which the burst's and the recovery's attitude laws act on as the controller's does.
+// model_pitch: the pitch authority of INDI's model (settings.def pitch_authority), against which its unmodeled pitch acceleration is found: the allocation turns that acceleration into tilt at this authority, not at pitch, so the tilt it adds is the tilt the moment takes (on 2026-12-05 the hold carried 10 degrees against a moment INDI measured at -16 rad/s², which pitch would have turned into 5).
 typedef struct {
-    float roll, pitch, yaw, weight, indi[3], unmodeled[3], predicted[2];
+    float roll, pitch, yaw, weight, indi[3], unmodeled[3], predicted[2], model_pitch;
 } FlipAuthority;
 // The attitude law's inputs with the predictor's change in pitch taken: the error less the pitch to come, the rate plus its change.
 void flip_predicted(const FlipAuthority *a, float *error, const float *gyro, float *rate);
@@ -60,8 +65,9 @@ typedef struct {
 // The motors while the burst or the recovery owns them: servo_max bounds the common tilt (radians), each motor makes at least floor and at most ceiling of the weight.
 // gyro_ff: the pitch the rotors' spin momentum gives a rolling drone with one rotor faster than the other (-ω × H: ω_roll H (√T_right - √T_left) over the pitch inertia), fed forward from the thrusts asked for, rad/s² per rad/s per √N; 0 (recover.c) leaves it out.
 // yaw_ff: the yaw the rotors' spin momentum gives the body as their speeds part (-dH_z/dt) and as the pitch rate turns their tilted difference (ω_pitch H_x), fed forward from the thrusts asked for through the motors' lag, rad/s² per √N/s: the rotors' momentum per √N over the yaw inertia; 0 leaves it out.
+// pitch_indi: the share of INDI's unmodeled pitch acceleration (FlipAuthority unmodeled) the allocation takes off what it is asked, when more than the setting's (FlipAuthority indi).
 typedef struct {
-    float servo_max, floor, ceiling, gyro_ff, yaw_ff;
+    float servo_max, floor, ceiling, gyro_ff, yaw_ff, pitch_indi;
 } FlipAllocation;
 
 // Wanted angular accelerations (rad/s²) into thrusts and tilts: roll by differential thrust, pitch by common tilt, yaw by differential tilt, the collective (N) as asked where the motors' floor and ceiling leave room. thrust: what the motors have by now (N), followed here with their lag; spread: flip_allocate's yaw_ff state (NULL without it); pitch_rate (rad/s) for yaw_ff.

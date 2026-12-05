@@ -26,7 +26,7 @@ const FlipParams flip_defaults = {
     .floor = 0.2645f, .ceiling = 1.2286f, .servo_max = 0.5092f, .slew = 10000.0f, .throttle_cap = 1100.0f,
     .gyro_ff = 8.8625f, .yaw_ff = 1.6f,
     .ref_accel = 26.47f, .ref_rate = 11.42f, .ref_lead = 0.0701f, .track_slack = 1.212f,
-    .track_kp = 6.525f, .brake = 8.0696f, .max_rate = 8.5717f, .track_heading = 0.384f, .track_roll = 13.16f, .track_pitch = 2.904f, .track_yaw = 2.984f,
+    .track_kp = 6.525f, .brake = 8.0696f, .max_rate = 8.5717f, .track_heading = 0.384f, .track_roll = 13.16f, .track_pitch = 2.904f, .track_yaw = 2.984f, .lift = 2.0f, .pitch_indi = 1.0f,
 };
 
 // Each motor between floor and ceiling of the weight: the difference within what that allows, then the collective as asked where the difference leaves room. Each motor's thrust (N) into left and right.
@@ -49,7 +49,7 @@ static float gyroscopic(const FlipAllocation *r, const FlipAuthority *a, float r
 // From the thrust the motors have by now. spread follows √T_right - √T_left as the motors' lag lets it: its rate of change is the rotors' spin momentum turning over between them, which the body takes in yaw as the rotors speed apart in the roll (-dH_z/dt), and with the shafts tilted the pitch rate turns their difference into yaw too (ω_pitch H_x); yaw_ff feeds both forward.
 void flip_allocate(const FlipAllocation *r, const FlipAuthority *a, float roll, float pitch, float yaw, float collective, float pitch_rate, float *thrust, float *spread, float dt, FlipOutput *out) {
     roll -= a->indi[0] * a->unmodeled[0];
-    pitch -= a->indi[1] * a->unmodeled[1];
+    pitch -= fmaxf(a->indi[1], r->pitch_indi) * a->unmodeled[1] * (a->model_pitch > 0 ? a->pitch / a->model_pitch : 1);
     yaw -= a->indi[2] * a->unmodeled[2];
     split(r, a, roll, collective, &out->left, &out->right);
     float total = out->left + out->right, keep = expf(-dt / FLIP_MOTOR_TAU);
@@ -147,9 +147,10 @@ static void track(Flip *flip, const FlipParams *p, const FlipAuthority *a, const
     float seen[3];
     flip_predicted(a, error, gyro, seen);
     attitude_rates(&g, error, rates, accels, seen, wanted);
-    float collective = a->weight / fmaxf(up[2], 0.5f);
+    float collective = a->weight / fmaxf(up[2], 1 / p->lift);
     if (capped(flip) && flip->vertical > 0) collective = ARREST_FLOOR * a->weight / fmaxf(up[2], 0.5f);
-    FlipAllocation r = {p->servo_max, p->floor, p->ceiling, p->gyro_ff * (1 - a->indi[1]), p->yaw_ff * (1 - a->indi[2])};
+    float pitch_share = fmaxf(a->indi[1], p->pitch_indi);
+    FlipAllocation r = {p->servo_max, p->floor, p->ceiling, p->gyro_ff * (1 - pitch_share), p->yaw_ff * (1 - a->indi[2]), pitch_share};
     flip_allocate(&r, a, wanted[0], gyroscopic(&r, a, wanted[0], wanted[1], collective, gyro[0]), wanted[2], collective, gyro[1], &flip->thrust, &flip->spread, dt, out);
     out->owned = true;
     bool slow = fabsf(gyro[0]) < p->handoff_rate && fabsf(gyro[1]) < p->handoff_rate && fabsf(gyro[2]) < p->handoff_rate;

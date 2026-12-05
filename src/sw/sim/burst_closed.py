@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-# The trace's columns (flip_firmware TRACE, as the harness records it): s from the flip's start, body rates (deg/s), throttles, servo angles (deg), the flip's phase, the height (m), roll and pitch (deg), the pack (V), the assemblies' tilts (deg).
+# The trace's columns (flip_firmware TRACE, as the harness records it): s from the flip's start, body rates (deg/s), throttles, servo angles (deg), the flip's phase, the height (m), roll and pitch (deg), the pack (V), the assemblies' tilts (deg); the runs' traces then have the true velocity in world and body axes (m/s), which the log has not.
 COLUMNS = ("t", "p", "q", "r", "left", "right", "left_servo", "right_servo", "phase", "height", "roll", "pitch", "volts", "left_tilt", "right_tilt")
 # The pack's sag (V at no load, V per newton^1.5 summed over the motors) and the thrust_voltage the drone flew (william/burst-repro's harness).
 SAG, THRUST_VOLTAGE = (16.196, 0.0161), 16.1
@@ -56,9 +56,8 @@ def prepare(name, plant_path, out):
     print(f"{entry['name']}: CoM {1000 * terms[0]:+.1f} mm forward, {1000 * terms[1]:+.1f} mm left of the plant's, yaw push {terms[2]:+.2f} rad/s²; flip at {burst['start']:.2f} s, {burst['start'] - burst['liftoff']:.1f} s after liftoff")
 
 
-def fly(prepared, out, harness, n, overrides, draws, workers, seed):
-    """The prepared flight's burst flown n times by this tree's firmware."""
-    from multiprocessing import Pool
+def setup(prepared, harness=None):
+    """This tree's harness set up to fly the prepared flight: the module, the plant's name, the recording's settings as flown, the extra options (the pack's sag where the harness has it), the IMU's ranges and the time after liftoff the flip is asked for."""
     if harness:
         sys.path.insert(0, harness)
         import ffsag as FF
@@ -69,10 +68,9 @@ def fly(prepared, out, harness, n, overrides, draws, workers, seed):
         # Trees whose flip_firmware carries the sag itself (william/consolidate from 112eb6f): the stand's fit of it and its voltages.
         options = {"sag": flip_esc.SAG, "table_volts": flip_esc.STAND_VOLTS} if hasattr(flip_esc, "SAG") else {}
     from sw.flight_log import recording, settings as recording_settings
-    from sw.sim.flip_esc import STAND
     from sw.sim import flight
     # The IMU's ranges as this tree's firmware sets them (runtime.h: ±8 g from william/consolidate, ±2 g before).
-    gyro_range, accel_range = math.radians(getattr(flight, "GYRO_RANGE", 2000.0)), getattr(flight, "ACCEL_RANGE", 2.0)
+    ranges = (math.radians(getattr(flight, "GYRO_RANGE", 2000.0)), getattr(flight, "ACCEL_RANGE", 2.0))
     data = json.loads(Path(prepared).read_text())
     FF.TRACE = True
     name = "burst_closed_plant.json"
@@ -82,27 +80,46 @@ def fly(prepared, out, harness, n, overrides, draws, workers, seed):
     flown = recording_settings(recording(data["flight"])) | {"hover_camera": 0, "hover_center": 0}
     if "flip_angle" not in flown and flown.get("flip_enable") in FLIP_ENABLE_ANGLE:
         flown["flip_angle"] = FLIP_ENABLE_ANGLE[flown["flip_enable"]]
-    flown |= overrides
     if options:
         flown["thrust_voltage"] = THRUST_VOLTAGE
     log = data["log"]
-    flip_at = max(1.0, log["start"] - log["liftoff"] - 0.5)
+    return FF, name, flown, options, ranges, max(1.0, log["start"] - log["liftoff"] - 0.5), data
+
+
+def pool_of(workers):
+    """Worker processes forked from this one, which setup() has patched (the plant, TRACE): Python 3.14 made forkserver the default on Linux, whose workers would import flip_firmware afresh and fly its default plant."""
+    import multiprocessing
+    return multiprocessing.get_context("fork").Pool(workers)
+
+
+def jobs(FF, name, flown, options, ranges, flip_at, n, overrides, draws, seed, params=None):
+    """n flip_firmware.fly jobs of the prepared flight, one run each: the settings as flown with overrides on top, the stand's thrust table, the firmware's scales and hover_mass as set, the plant's terms drawn per run (draws: {term: [low, high]}), and params over flip_defaults."""
+    from sw.sim.flip_esc import STAND
+    flown = flown | overrides
     rng = np.random.default_rng(seed)
-    jobs = []
+    out = []
     for k in range(n):
         drawn = {key: float(rng.uniform(*span)) for key, span in draws.items()}
         job_options = options | {"table": STAND, "thrust_scale": flown.get("left_thrust_scale", 1.3), "hover_mass": flown.get("hover_mass", 1.02), "set": drawn}
-        jobs.append((flown, 0.0, seed + 1000 * k, 1, flip_at + 7.0, gyro_range, accel_range, flip_at, True, name, "none", {}, job_options))
-    with Pool(workers) as pool:
-        rows = [r | {"drawn": j[12]["set"]} for j, batch in zip(jobs, pool.map(FF.fly, jobs, chunksize=1)) for r in batch]
+        out.append((flown, 0.0, seed + 1000 * k, 1, flip_at + 7.0, *ranges, flip_at, True, name, "none", params or {}, job_options))
+    return out
+
+
+def fly(prepared, out, harness, n, overrides, draws, workers, seed, params=None):
+    """The prepared flight's burst flown n times by this tree's firmware."""
+    FF, name, flown, options, ranges, flip_at, data = setup(prepared, harness)
+    batch = jobs(FF, name, flown, options, ranges, flip_at, n, overrides, draws, seed, params)
+    with pool_of(workers) as pool:
+        rows = [r | {"drawn": j[12]["set"]} for j, results in zip(batch, pool.map(FF.fly, batch, chunksize=1)) for r in results]
     runs = []
     for r in rows:
         trace = np.array(r.get("trace") or [])
         run = {"started": r["started"], "drawn": r["drawn"], "refusals": r.get("refusals")}
         if len(trace):
-            run |= measures(trace) | {"clean": bool(r.get("clean")), "touched": bool(r.get("touched")), "lost": float(r.get("lost", math.nan)), "peak": float(r.get("peak", math.nan)), "handed": float(r.get("handed", math.nan)), "rates": [float(v) for v in r.get("rates", [])], "trace": trace[:, :len(COLUMNS)].round(3).tolist()}
+            run |= measures(trace) | {"clean": bool(r.get("clean")), "touched": bool(r.get("touched")), "lost": float(r.get("lost", math.nan)), "peak": float(r.get("peak", math.nan)), "handed": float(r.get("handed", math.nan)), "rates": [float(v) for v in r.get("rates", [])], "trace": trace.round(3).tolist()}
         runs.append(run)
-    Path(out).write_text(json.dumps({"flight": data["flight"], "settings": overrides, "draws": draws, "runs": runs, "log": log, "log_measures": measures(np.array(log["trace"], float))}, indent=1))
+    log = data["log"]
+    Path(out).write_text(json.dumps({"flight": data["flight"], "settings": overrides, "draws": draws, "params": params or {}, "runs": runs, "log": log, "log_measures": measures(np.array(log["trace"], float))}, indent=1))
     summary(out)
 
 
@@ -185,12 +202,13 @@ def main():
     parser.add_argument("--draws", default="{}")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--seed", type=int, default=7000)
+    parser.add_argument("--params", default="{}", help="the burst's parameters over flip_defaults, as JSON (a tune_flip --out file's content)")
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(*args.paths)
     elif args.action == "fly":
         overrides = {k: float(v) for k, v in (item.split("=") for item in args.set.split(",") if item)}
-        fly(args.paths[0], args.paths[1], args.harness, args.n, overrides, json.loads(args.draws), args.workers, args.seed)
+        fly(args.paths[0], args.paths[1], args.harness, args.n, overrides, json.loads(args.draws), args.workers, args.seed, json.loads(args.params))
     elif args.action == "summary":
         for path in args.paths:
             summary(path)

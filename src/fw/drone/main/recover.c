@@ -173,7 +173,7 @@ void recover_tick(RecoverRun *run, const RecoverParams *p, const RecoverInput *i
             return;
         }
         // The one attitude law toward upright at the drone's own heading (the tilt error the short way), at the recovery's gains, each motor at idle of the weight or more (the burst's floor), no ceiling but flip_limit's throttle cap, and no gyroscopic or yaw feedforward (tuned for the burst only). Without a roll-over: in sw/sim/recover_firmware.py (64 events a scenario from 3 m) the long way round past it recovered tip 93.8%, tilt 76.6%, tumble 40.6% against 93.8%, 79.7% and 42.2% without.
-        FlipAllocation r = {p->servo_max, p->idle, INFINITY, 0, 0};
+        FlipAllocation r = {p->servo_max, p->idle, INFINITY, 0, 0, 0};
         float collective = fminf(arrest(a, run->vertical, kv, up[2]) * (p->floor + (1 - p->floor) * clampf(up[2], 0, 1)), out->cap);
         float target[4], error[3], none[3] = {0, 0, 0}, wanted[3];
         quaternion_target(target, quaternion_heading(q), 0, 0);

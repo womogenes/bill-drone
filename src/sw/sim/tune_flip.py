@@ -7,7 +7,7 @@ Every candidate flies the same n drawn plants (flip_firmware.uncertain: every te
 import argparse
 import json
 import math
-from multiprocessing import Pool
+import multiprocessing
 from pathlib import Path
 
 import numpy as np
@@ -27,8 +27,8 @@ SLEW, THROTTLE_CAP = 10000.0, 1100.0
 SPACE = [
     ("ref_accel", 8.0, 80.0, True), ("ref_rate", 4.0, 30.0, True), ("ref_lead", 0.0, 0.2, False), ("track_slack", 0.4, 3.0, True),
     ("track_kp", 2.0, 20.0, True), ("brake", 2.0, 25.0, True), ("max_rate", 3.0, 25.0, True), ("track_heading", 0.1, 1.5, True), ("track_roll", 4.0, 40.0, True), ("track_pitch", 1.0, 10.0, True), ("track_yaw", 1.0, 10.0, True),
-    ("right_angle", 0.2, 0.6, False), ("servo_max", 0.1, 0.9, False), ("kv", 2.0, 15.0, True), ("ceiling", 0.6, 1.4, False), ("handoff_rate", 1.0, 3.0, True), ("floor", 0.2, 0.6, False), ("timeout", 1.0, 3.0, False),
-    ("gyro_ff", 0.0, 16.0, False), ("yaw_ff", 0.0, 6.0, False),
+    ("right_angle", 0.2, 0.6, False), ("servo_max", 0.1, 0.9, False), ("kv", 2.0, 15.0, True), ("ceiling", 0.6, 1.4, False), ("handoff_rate", 1.0, 3.0, True), ("floor", 0.2, 0.6, False),
+    ("gyro_ff", 0.0, 16.0, False), ("yaw_ff", 0.0, 6.0, False), ("lift", 1.0, 2.0, False),
 ]
 FIXED = {"slew": SLEW, "throttle_cap": THROTTLE_CAP}
 # A hand-back later than this (s) costs as much as a metre of height per second, and so does climbing past CLIMB_ROOM (m) over the start.
@@ -43,6 +43,8 @@ MOMENTUM_BANDS = [(0.01 * k, 0.01 * (k + 1)) for k in range(5)]
 LEFT_LOW = 0.8
 # Every 20 degrees the drone tilts past AFTER_TILT after the hand-back costs as much as a metre of height: the attitude controller has to bring that tilt in.
 AFTER_TILT = 40.0
+# The share of its angle a burst has to turn (cost); the timeout, a safety bound, stays flip_defaults' and is not searched.
+TURN_SHORT = 0.9
 SETTINGS = "2026-11-12T02-27-04"
 BANDS = (0.0, -2.5, -5.0)
 
@@ -84,7 +86,8 @@ def cost(rows):
         if r["started"] is None:
             total.append(15.0)
             continue
-        total.append(20.0 * r["touched"] + 3.0 * (not r["clean"]) + 2.0 * max(0.0, r["lost"] - 1.0) + r["full"] + 2.0 * max(0.0, r["climbed"] - CLIMB_ROOM) + 2.0 * max(0.0, r["handed"] - HANDBACK) + r["travel"] / TRAVEL + max(0.0, r["after_tilt"] - AFTER_TILT) / 20)
+        # A turn short of TURN_SHORT of its angle costs as much as one not clean: harness's clean allows TURN_MADE, and a hand-back before the turn is through (the timeout) would otherwise pay.
+        total.append(20.0 * r["touched"] + 3.0 * (not r["clean"]) + 3.0 * (r["turned"] < TURN_SHORT * r.get("angle", 0.0)) + 2.0 * max(0.0, r["lost"] - 1.0) + r["full"] + 2.0 * max(0.0, r["climbed"] - CLIMB_ROOM) + 2.0 * max(0.0, r["handed"] - HANDBACK) + r["travel"] / TRAVEL + max(0.0, r["after_tilt"] - AFTER_TILT) / 20)
     return float(np.mean(total))
 
 
@@ -97,8 +100,9 @@ def robust_cost(rows):
     return max(cost(group) for group in bands.values()) + 0.5 * cost(rows)
 
 
-def evaluate(pool, candidates, n, seed, settings, **options):
-    batches = [jobs(c, n, seed, settings, **options) for c in candidates]
+def evaluate(pool, candidates, n, seed, settings, build=None, **options):
+    """Each candidate's cost and rows on the same n plants: flip_firmware.fly jobs from jobs(), or from build(params, n, seed) (--prepared: a recorded flight's plant)."""
+    batches = [build(c, n, seed) if build else jobs(c, n, seed, settings, **options) for c in candidates]
     flat = [job for b in batches for job in b]
     results = pool.map(FF.fly, flat, chunksize=1)
     out, i = [], 0
@@ -107,6 +111,7 @@ def evaluate(pool, candidates, n, seed, settings, **options):
         for job, batch_rows in zip(b, results[i:i + len(b)]):
             for r in batch_rows:
                 r["momentum"] = job[12].get("set", {}).get("rotor_momentum", math.nan)
+                r["angle"] = job[0]["flip_angle"]
             rows += batch_rows
         i += len(b)
         out.append((robust_cost(rows) if options.get("robust") else cost(rows), rows))
@@ -145,13 +150,25 @@ def main():
     parser.add_argument("--airframe", default=AIRFRAME, help="with --check: the plant's airframe")
     parser.add_argument("--set", default="", help="settings on top, name=value,... (flip_angle=60 flies every run at 60 degrees)")
     parser.add_argument("--bands", action="store_true", help="with --check: --n runs in each rotor_momentum band (MOMENTUM_BANDS), the left motor at LEFT_LOW to 1 of the right's, a summary per band")
+    parser.add_argument("--prepared", type=Path, help="tune on a recorded flight's plant instead (a sw/sim/burst_closed.py prepare file): its settings as flown under --set, from the ground through its hold, the bursts alternating over ANGLES or --set's flip_angle")
+    parser.add_argument("--draws", default="{}", help="with --prepared: the plant's terms drawn per run, {term: [low, high]}")
     parser.add_argument("--robust", action="store_true", help="tune for the worst rotor_momentum band (robust_cost) over 0 to MOMENTUM_TOP with the left motor at LEFT_LOW to 1")
     args = parser.parse_args()
     extra = parse_settings(args.set)
-    settings = recording_settings(recording(SETTINGS)) | FF.FLIGHT | HIGH | FAST_CLIMB | extra
+    settings = None if args.prepared else recording_settings(recording(SETTINGS)) | FF.FLIGHT | HIGH | FAST_CLIMB | extra
     angles = (extra["flip_angle"],) if "flip_angle" in extra else ANGLES
+    build = None
+    if args.prepared:
+        from sw.sim import burst_closed as BC
+        harness, plant, flown, options, ranges, flip_at, _ = BC.setup(args.prepared)
+        draws = json.loads(args.draws)
+
+        def build(params, n, seed):
+            # Half of the runs at each angle, every candidate on the same plants.
+            return [job for k, angle in enumerate(angles) for job in BC.jobs(harness, plant, flown, options, ranges, flip_at, n // len(angles), extra | {"flip_angle": angle}, draws, seed + 100 * k, params)]
     defaults = {name: getattr(FF.DEFAULTS, name) for name, *_ in FF.Params._fields_}
-    with Pool(args.workers) as pool:
+    # Forked workers (burst_closed.pool_of): --prepared's setup patches flip_firmware in this process.
+    with multiprocessing.get_context("fork").Pool(args.workers) as pool:
         if args.check:
             params = defaults | json.loads(args.check.read_text())
             if args.bands:
@@ -159,7 +176,7 @@ def main():
                     value, rows = evaluate(pool, [params], args.n, args.seed, settings, randomize=args.randomize, airframe=args.airframe, band=band, angles=angles)[0]
                     print(f"{args.check} rotor_momentum {low:.2f}-{high:.2f}: cost {value:.3f}; {summary(rows)}", flush=True)
                 return
-            value, rows = evaluate(pool, [params], args.n, args.seed, settings, randomize=args.randomize, airframe=args.airframe, angles=angles)[0]
+            value, rows = evaluate(pool, [params], args.n, args.seed, settings, build=build, randomize=args.randomize, airframe=args.airframe, angles=angles)[0]
             print(f"{args.check}: cost {value:.3f}; {summary(rows)}")
             return
         import cma
@@ -170,7 +187,7 @@ def main():
         for generation in range(args.generations):
             xs = strategy.ask()
             # Every generation flies fresh plants, so the result generalizes rather than fitting one set.
-            results = evaluate(pool, [decode(x) for x in xs], args.n, args.seed + 1000 * generation, settings, robust=args.robust, angles=angles)
+            results = evaluate(pool, [decode(x) for x in xs], args.n, args.seed + 1000 * generation, settings, build=build, robust=args.robust, angles=angles)
             strategy.tell(xs, [r[0] for r in results])
             mean_params = decode(strategy.mean)
             print(f"generation {generation}: best {min(r[0] for r in results):.3f}, median {np.median([r[0] for r in results]):.3f}; {summary(results[int(np.argmin([r[0] for r in results]))][1])}", flush=True)

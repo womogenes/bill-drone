@@ -629,6 +629,7 @@ static void incremental(float dt) {
     const Model *m = &command.model;
     FlipAuthority *a = &maneuver;
     a->yaw = m->yaw;
+    a->model_pitch = m->pitch;
     a->weight = command.hover.mass * GRAVITY;
     indi_update(&indi, state.gyro, m, dt);
     indi_predict(&indi, m, state.gyro[1], dt, &predicted[1], &predicted[0]);

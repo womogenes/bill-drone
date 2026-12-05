@@ -71,7 +71,7 @@ RECOVER_LIMIT = True
 
 class Params(ctypes.Structure):
     _fields_ = [(name, ctypes.c_float) for name in ("right_angle", "handoff_rate", "timeout", "kv", "arrest_time", "floor", "ceiling", "servo_max", "slew", "throttle_cap", "gyro_ff", "yaw_ff",
-                                                       "ref_accel", "ref_rate", "ref_lead", "track_slack", "track_kp", "brake", "max_rate", "track_heading", "track_roll", "track_pitch", "track_yaw")]
+                                                       "ref_accel", "ref_rate", "ref_lead", "track_slack", "track_kp", "brake", "max_rate", "track_heading", "track_roll", "track_pitch", "track_yaw", "lift", "pitch_indi")]
 
 
 class Flip(ctypes.Structure):
@@ -79,7 +79,7 @@ class Flip(ctypes.Structure):
 
 
 class Authority(ctypes.Structure):
-    _fields_ = [(name, ctypes.c_float) for name in ("roll", "pitch", "yaw", "weight")] + [("indi", ctypes.c_float * 3), ("unmodeled", ctypes.c_float * 3), ("predicted", ctypes.c_float * 2)]
+    _fields_ = [(name, ctypes.c_float) for name in ("roll", "pitch", "yaw", "weight")] + [("indi", ctypes.c_float * 3), ("unmodeled", ctypes.c_float * 3), ("predicted", ctypes.c_float * 2), ("model_pitch", ctypes.c_float)]
 
 
 
@@ -320,7 +320,7 @@ def fly(job):
         recovery = RecoverRun()
         library.recover_reset(ctypes.byref(recovery))
         hover = Hover(flown)
-        lanes.append({"indi": flight.Incremental(flown), "controller": controller, "estimate": flight.Attitude(accel=obs["accel"][i] / R.G), "authority": Authority(AUTHORITY["roll"], AUTHORITY["pitch"], flight.authorities(flown)[2], hover_mass * R.G), "hover": hover, "guard": Guard(flown), "run": run, "sensors": Sensors(seed * 1000 + i),
+        lanes.append({"indi": flight.Incremental(flown), "controller": controller, "estimate": flight.Attitude(accel=obs["accel"][i] / R.G), "authority": Authority(AUTHORITY["roll"], AUTHORITY["pitch"], flight.authorities(flown)[2], hover_mass * R.G, model_pitch=flight.authorities(flown)[1]), "hover": hover, "guard": Guard(flown), "run": run, "sensors": Sensors(seed * 1000 + i),
                       "integral": ctypes.cast(ctypes.addressof(hover.state) + HoverState.integral.offset, FLOATS), "commanded": (0, 0), "dead": False, "tipped": False, "lifted": None,
                       "started": None, "refusals": [], "asked": None, "touched": False, "lowest": np.inf, "start_height": None, "start_place": None, "back": None, "phase": 0, "target": None,
                       "recovery": recovery, "mode": HOLD, "relanding": None, "cut": 0, "event": None, "stages": [], "recovered_at": None, "event_lowest": np.inf, "event_touched": False})
@@ -502,10 +502,10 @@ def fly(job):
             tilt[i] = (directions[0] * (left_angle - trims[0]), directions[1] * (right_angle - trims[1]))
             lane["indi"].sent(tilt[i], [flight.thrust(t) * scales[i] if t > 0 else 0.0 for t in (left, right)])
             lane["phase"] = max(lane["phase"], library.flip_phase(ctypes.byref(run)))
-            # The burst as the log has it: for 2 s from its start, the gyro (deg/s), throttles, servo angles (degrees), phase, height, the estimate's roll and pitch (degrees), the pack's voltage and the assemblies' true tilts (degrees).
+            # The burst as the log has it: for 2 s from its start, the gyro (deg/s), throttles, servo angles (degrees), phase, height, the estimate's roll and pitch (degrees), the pack's voltage and the assemblies' true tilts (degrees); then what the log lacks, the true velocity in the world's axes and in the body's (m/s).
             if TRACE and lane["started"] is not None and now - lane["started"] <= 2.0:
                 lane.setdefault("trace", []).append((now - lane["started"], *np.degrees(gyro), left, right, math.degrees(left_angle), math.degrees(right_angle), library.flip_phase(ctypes.byref(run)), height,
-                                                     math.degrees(roll), math.degrees(pitch), float(volts[i]), *np.degrees(sim.tilt[i])))
+                                                     math.degrees(roll), math.degrees(pitch), float(volts[i]), *np.degrees(sim.tilt[i]), *sim.vel[i], *(R.rotation(sim.quat[i]).T @ sim.vel[i])))
         if sag:
             # The motors' thrust at this voltage: the table's at the throttle, scaled by the voltage's square against the row's, sent as the throttle that gives it at the table's own voltage.
             table, table_volts = np.asarray(options["table"], float), np.asarray(options["table_volts"], float)
