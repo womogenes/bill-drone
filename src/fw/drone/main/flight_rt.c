@@ -66,9 +66,9 @@
 // The ESC pulse for a stopped motor (us), below the 1000 us that calibration teaches as zero: an ESC calibrated at exactly 1000 us can read that, with pulse jitter, as just above its minimum and spin.
 #define ESC_STOP_US 950
 #define PWM_BITS 16
-// Streamed target limits: degrees and degrees per second.
-#define TARGET_TILT 15
-#define TARGET_RATE 45
+// Streamed target limits: degrees and degrees per second. The dashboard's keys and sticks send up to hover_tilt and hover_yaw_rate, so these are those settings' maxima (settings.def): a packet past them is rejected whole, its heartbeat and hold-point nudge with it (on 2026-12-05 hover_yaw_rate 90 and 180 against a limit of 45 dropped every packet while A or D was held).
+#define TARGET_TILT 30
+#define TARGET_RATE 180
 // Battery smoothing for thrust compensation (s), and the furthest the smoothed voltage may sit from thrust_voltage, as a ratio, before it is treated as an ADC fault and clamped.
 #define VOLTAGE_TAU 0.3f
 #define VOLTAGE_RANGE 0.15f
