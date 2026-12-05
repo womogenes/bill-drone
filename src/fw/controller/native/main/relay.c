@@ -3,6 +3,11 @@
 #include <string.h>
 #include "driver/gpio.h"
 #include "driver/uart.h"
+#include "soc/soc_caps.h"
+#if SOC_USB_SERIAL_JTAG_SUPPORTED
+#include "driver/usb_serial_jtag.h"
+#include "driver/usb_serial_jtag_vfs.h"
+#endif
 #include "esp_now.h"
 #include "esp_rom_crc.h"
 #include "esp_timer.h"
@@ -23,8 +28,12 @@
 #define PENDING_MAX 260
 #define WINDOW 4
 #define OUTGOING_MAX 8
-// The board's blue LED: blinks at 1 Hz until the link works both ways, then stays on while in the last 2 s the drone was heard and acknowledged a packet from the laptop. The drone's LED goes by the laptop's packets reaching it, so the controller's is not solid while the drone's blinks (only a packet the drone receives but rejects as stale can still differ).
+// The board's blue LED: blinks at 1 Hz until the link works both ways, then stays on while in the last 2 s the drone was heard and acknowledged a packet from the laptop. The drone's LED goes by the laptop's packets reaching it, so the controller's is not solid while the drone's blinks (only a packet the drone receives but rejects as stale can still differ). The S3 board (the NULLLAB ESP32S3-CAM with its u.FL antenna) has only the camera's flash LEDs, so it has none.
+#if SOC_USB_SERIAL_JTAG_SUPPORTED
+#define LED -1
+#else
 #define LED 2
+#endif
 #define HEARD_US 2000000
 
 // The paired drone's station MAC (fw/pairs.h).
@@ -37,7 +46,9 @@ typedef struct {
 
 static QueueHandle_t outgoing;
 static QueueHandle_t incoming;
+#if !SOC_USB_SERIAL_JTAG_SUPPORTED
 static QueueHandle_t uart_events;
+#endif
 static SemaphoreHandle_t window;
 static volatile int64_t heard_us;
 static volatile int64_t delivered_us;
@@ -59,7 +70,7 @@ static void set_rate(bool on)
 }
 
 // The link report (link.h): this relay's counts, the drone's session from its newest packet (so the report reads as the drone's link), and an RCF1 change waiting for the radio task (0xff: unchanged).
-static LinkCounter link;
+static LinkCounter counts;
 static volatile uint32_t drone_session;
 static uint32_t report_sequence;
 static portMUX_TYPE config_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -110,7 +121,7 @@ static void sent(const esp_now_send_info_t *info, esp_now_send_status_t status)
     if (status == ESP_NOW_SEND_SUCCESS) {
         delivered_us = now;
     }
-    link_sent(&link, now, status == ESP_NOW_SEND_SUCCESS);
+    link_sent(&counts, now, status == ESP_NOW_SEND_SUCCESS);
     xSemaphoreGive(window);
 }
 
@@ -128,7 +139,7 @@ static void received(const esp_now_recv_info_t *info, const uint8_t *data, int l
         drone_session = session;
     }
     // Every drone packet takes a number from one counter (fw/drone/main/radio.c next_sequence), so skipped numbers are lost packets or ones the drone could not send (its report's refused).
-    link_heard(&link, heard_us, info, number, length >= HEADER_SIZE);
+    link_heard(&counts, heard_us, info, number, length >= HEADER_SIZE);
     packet_t packet = {.length = length};
     memcpy(packet.data, data, length);
     xQueueSend(incoming, &packet, 0);
@@ -136,6 +147,9 @@ static void received(const esp_now_recv_info_t *info, const uint8_t *data, int l
 
 static void led_task(void *argument)
 {
+    if (LED < 0) {
+        vTaskDelete(NULL);
+    }
     gpio_reset_pin(LED);
     gpio_set_direction(LED, GPIO_MODE_OUTPUT);
     for (;;) {
@@ -175,7 +189,7 @@ static void report_task(void *argument)
         if (report_now || now - reported_us >= LINK_REPORT_US) {
             report_now = false;
             reported_us = now;
-            link_report(&link, now, "RLY1", &report);
+            link_report(&counts, now, "RLY1", &report);
             report.channel = channel_now;
             report.rate = fast ? 5 : usual_rate;
             report.power = power_now;
@@ -207,9 +221,9 @@ static void radio_task(void *argument)
             }
             continue;
         }
-        link_sending(&link, esp_timer_get_time());
+        link_sending(&counts, esp_timer_get_time());
         if (esp_now_send(drone_mac, packet.data, packet.length) != ESP_OK) {
-            link_unsent(&link);
+            link_unsent(&counts);
             xSemaphoreGive(window);
         }
         // Channel 6 carries requests: id, then op (first fragment only).
@@ -255,7 +269,12 @@ static void usb_write_task(void *argument)
         }
         encoded[position] = code;
         encoded[size++] = 0;
+#if SOC_USB_SERIAL_JTAG_SUPPORTED
+        // The chip's own USB moves bytes only while the laptop reads; a frame it cannot take within 20 ms is dropped, and the next delimiter resynchronizes the bridge.
+        usb_serial_jtag_write_bytes(encoded, size, pdMS_TO_TICKS(20));
+#else
         uart_write_bytes(UART_NUM_0, encoded, size);
+#endif
     }
 }
 
@@ -279,14 +298,14 @@ static void decode_frame(const uint8_t *pending, size_t length)
         }
     }
     if (size < HEADER_SIZE + 4) {
-        link_rejected(&link);
+        link_rejected(&counts);
         return;
     }
     size -= 4;
     uint32_t crc;
     memcpy(&crc, decoded + size, 4);
     if (esp_rom_crc32_le(0, decoded, size) != crc || !valid_header(decoded, size)) {
-        link_rejected(&link);
+        link_rejected(&counts);
         return;
     }
     uint8_t channel = decoded[3];
@@ -310,25 +329,57 @@ static void decode_frame(const uint8_t *pending, size_t length)
         packet_t oldest;
         xQueueReceive(outgoing, &oldest, 0);
         xQueueSend(outgoing, &packet, 0);
-        link_rejected(&link);
+        link_rejected(&counts);
+    }
+}
+
+// Bytes from the laptop, split into frames at each zero; a frame longer than any packet is discarded up to the next zero.
+static void take_bytes(const uint8_t *buffer, int count)
+{
+    static uint8_t pending[PENDING_MAX + 1];
+    static size_t length = 0;
+    static bool discard = false;
+    if (count < 0) {
+        length = 0;
+        discard = true;
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        uint8_t value = buffer[i];
+        if (value) {
+            if (!discard) {
+                pending[length++] = value;
+                if (length > PENDING_MAX) {
+                    length = 0;
+                    discard = true;
+                }
+            }
+            continue;
+        }
+        if (!discard && length) {
+            decode_frame(pending, length);
+        }
+        length = 0;
+        discard = false;
     }
 }
 
 static void usb_read_task(void *argument)
 {
     static uint8_t buffer[512];
-    static uint8_t pending[PENDING_MAX + 1];
-    size_t length = 0;
-    bool discard = false;
+#if SOC_USB_SERIAL_JTAG_SUPPORTED
+    for (;;) {
+        take_bytes(buffer, usb_serial_jtag_read_bytes(buffer, sizeof(buffer), portMAX_DELAY));
+    }
+#else
     uart_event_t event;
     for (;;) {
         xQueueReceive(uart_events, &event, portMAX_DELAY);
         if (event.type == UART_FIFO_OVF || event.type == UART_BUFFER_FULL) {
             uart_flush_input(UART_NUM_0);
-            link_rejected(&link);
+            link_rejected(&counts);
             xQueueReset(uart_events);
-            length = 0;
-            discard = true;
+            take_bytes(NULL, -1);
             continue;
         }
         if (event.type != UART_DATA) {
@@ -336,32 +387,16 @@ static void usb_read_task(void *argument)
         }
         int count;
         while ((count = uart_read_bytes(UART_NUM_0, buffer, sizeof(buffer), 0)) > 0) {
-            for (int i = 0; i < count; i++) {
-                uint8_t value = buffer[i];
-                if (value) {
-                    if (!discard) {
-                        pending[length++] = value;
-                        if (length > PENDING_MAX) {
-                            length = 0;
-                            discard = true;
-                        }
-                    }
-                    continue;
-                }
-                if (!discard && length) {
-                    decode_frame(pending, length);
-                }
-                length = 0;
-                discard = false;
-            }
+            take_bytes(buffer, count);
         }
     }
+#endif
 }
 
 void app_main(void)
 {
     // Before the callbacks that count into it are registered.
-    link_init(&link, esp_timer_get_time());
+    link_init(&counts, esp_timer_get_time());
     outgoing = xQueueCreate(OUTGOING_MAX, sizeof(packet_t));
     incoming = xQueueCreate(32, sizeof(packet_t));
     window = xSemaphoreCreateCounting(WINDOW, WINDOW);
@@ -393,6 +428,12 @@ void app_main(void)
         set_power(POWER);
     }
 
+#if SOC_USB_SERIAL_JTAG_SUPPORTED
+    // The console is on the same USB (sdkconfig.defaults.esp32s3) and goes through the driver too, so its rare warnings and the frames do not interleave mid-write.
+    usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 4096, .rx_buffer_size = 4096};
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
+    usb_serial_jtag_vfs_use_driver();
+#else
     uart_config_t uart = {
         .baud_rate = 921600,
         .data_bits = UART_DATA_8_BITS,
@@ -404,6 +445,8 @@ void app_main(void)
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 4096, 4096, 16, &uart_events, 0));
     ESP_ERROR_CHECK(uart_param_config(UART_NUM_0, &uart));
     ESP_ERROR_CHECK(uart_set_pin(UART_NUM_0, 1, 3, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
+
+#endif
 
     xTaskCreate(usb_read_task, "usb_read", 4096, NULL, 12, NULL);
     xTaskCreate(usb_write_task, "usb_write", 4096, NULL, 11, NULL);

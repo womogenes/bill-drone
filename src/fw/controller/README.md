@@ -14,6 +14,8 @@ make -C src/fw/controller/native flash PORT=/dev/ttyUSB0
 
 The build uses ESP-IDF from `$IDF_PATH` or `~/esp/esp-idf`. Flashing writes the relay application at `0x10000` and checks the written data. It requires the existing factory bootloader and partition table on the controller. It is not a drone firmware update or a fresh-board provisioning command.
 
+The ESP32-S3 relay (the NULLLAB ESP32S3-CAM board, for its u.FL antenna) talks over the chip's own USB, a `/dev/ttyACM` device, and has no LED. A fresh board gets the bootloader and partition table once and its NVS cleared (from `native/build-s3`: `esptool.py --chip esp32s3 --port /dev/ttyACM0 erase_region 0x9000 0x6000`, then `write_flash @flash_args`); later updates are `make -C src/fw/controller/native flash-s3 PORT=/dev/ttyACM0`.
+
 Start the [laptop service](HOST.md) after installation. The controller exposes no MicroPython REPL.
 
 ## Pairing
