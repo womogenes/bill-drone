@@ -873,8 +873,10 @@ static void hold(HoverState *state, const HoverGains *g, int mode, const HoverPo
         float vx = state->nudge_rate[0] * cy - state->nudge_rate[1] * sy, vy = state->nudge_rate[0] * sy + state->nudge_rate[1] * cy;
         if (dragging) {
             // That speed changes by at most nudge_accel a second (hover.h), so a stick let go at speed moves the hold point on as far as the drone can stop in, instead of stopping it where the stick was let go and asking for kd times the speed at once; the fly-away failsafe's brake, which holds the nudge, slows along it too.
+            // Only slowing is eased (a change against the speed flown): a stick pressed asks its whole speed at once, so the drone leans as soon as it moves (eased both ways, a held arrow took nudge_speed / nudge_accel to reach full speed and the controls felt slow, 2026-12-05).
             float dx = vx - state->reference[0], dy = vy - state->reference[1], change = hypotf(dx, dy), most = g->nudge_accel * dt;
-            if (g->nudge_accel > 0 && change > most) {
+            bool slowing = dx * state->reference[0] + dy * state->reference[1] < 0;
+            if (g->nudge_accel > 0 && slowing && change > most) {
                 vx = state->reference[0] + dx * most / change;
                 vy = state->reference[1] + dy * most / change;
             }

@@ -193,7 +193,7 @@ typedef struct {
     // The newest fix as the GPS gave it, which needs no heading (m/s north, east; m north, east of the first fix), for the fly-away failsafe (guard.c); and whether the failsafe is braking, when the calibration pulses run unasked until the heading is pinned.
     float gps_fix[4];
     bool searching;
-    // The speed the GPS hold flies the hold point at (m/s; yaw-turned frame): the nudge's, changed at no more than nudge_accel (hover.c).
+    // The speed the GPS hold flies the hold point at (m/s; yaw-turned frame): the nudge's, slowed at no more than nudge_accel (hover.c).
     float reference[2];
     // The Kalman filter's stop on landing (hover.c EKF_STILL_S): how long its climb rate has stayed within EKF_STILL of zero since it stopped there from a descent (s, 0 otherwise or while it is not sure of its height), and its lowest climb rate lately, recovering at EKF_RECOVER (m/s).
     float filter_still, filter_low;
