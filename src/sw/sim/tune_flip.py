@@ -29,6 +29,7 @@ SPACE = [
     ("track_kp", 2.0, 20.0, True), ("brake", 2.0, 25.0, True), ("max_rate", 3.0, 25.0, True), ("track_heading", 0.1, 1.5, True), ("track_roll", 4.0, 40.0, True), ("track_pitch", 1.0, 10.0, True), ("track_yaw", 1.0, 10.0, True),
     ("right_angle", 0.2, 0.6, False), ("servo_max", 0.1, 0.9, False), ("kv", 2.0, 15.0, True), ("ceiling", 0.6, 1.4, False), ("handoff_rate", 1.0, 3.0, True), ("floor", 0.2, 0.6, False),
     ("gyro_ff", 0.0, 16.0, False), ("yaw_ff", 0.0, 6.0, False), ("lift", 1.0, 2.0, False),
+    ("punch", 1.2, 2.2, False), ("spin", 0.2, 1.2, False), ("catch_most", 0.8, 2.2, False),
 ]
 FIXED = {"slew": SLEW, "throttle_cap": THROTTLE_CAP}
 # A hand-back later than this (s) costs as much as a metre of height per second, and so does climbing past CLIMB_ROOM (m) over the start.
@@ -87,7 +88,8 @@ def cost(rows):
             total.append(15.0)
             continue
         # A turn short of TURN_SHORT of its angle costs as much as one not clean: harness's clean allows TURN_MADE, and a hand-back before the turn is through (the timeout) would otherwise pay.
-        total.append(20.0 * r["touched"] + 3.0 * (not r["clean"]) + 3.0 * (r["turned"] < TURN_SHORT * r.get("angle", 0.0)) + 2.0 * max(0.0, r["lost"] - 1.0) + r["full"] + 2.0 * max(0.0, r["climbed"] - CLIMB_ROOM) + 2.0 * max(0.0, r["handed"] - HANDBACK) + r["travel"] / TRAVEL + max(0.0, r["after_tilt"] - AFTER_TILT) / 20)
+        # Over the height cap (5 m, the user's fixed limit) costs as much as touching the ground: the cap is a constraint, not a trade.
+        total.append(20.0 * r["touched"] + 20.0 * (r["climbed"] > r.get("room", math.inf)) + 3.0 * (not r["clean"]) + 3.0 * (r["turned"] < TURN_SHORT * r.get("angle", 0.0)) + 2.0 * max(0.0, r["lost"] - 1.0) + r["full"] + 2.0 * max(0.0, r["climbed"] - CLIMB_ROOM) + 2.0 * max(0.0, r["handed"] - HANDBACK) + r["travel"] / TRAVEL + max(0.0, r["after_tilt"] - AFTER_TILT) / 20)
     return float(np.mean(total))
 
 
@@ -112,6 +114,7 @@ def evaluate(pool, candidates, n, seed, settings, build=None, **options):
             for r in batch_rows:
                 r["momentum"] = job[12].get("set", {}).get("rotor_momentum", math.nan)
                 r["angle"] = job[0]["flip_angle"]
+                r["room"] = min(job[0].get("hover_ceiling", 5.0), 5.0) - job[0].get("hover_climb", 0.0) - 0.3
             rows += batch_rows
         i += len(b)
         out.append((robust_cost(rows) if options.get("robust") else cost(rows), rows))

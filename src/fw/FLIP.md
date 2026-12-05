@@ -12,6 +12,12 @@ The authority (flip.h `FLIP_*_AUTHORITY`) is measured, not the settings' model's
 
 The request is refused unless armed, holding on the GPS (not the camera) with the heading pinned and a fresh fix, airborne 5 s, at `flip_height` or higher, within 10 degrees of level, turning under 30 deg/s, the climb rate under 0.3 m/s, the ground speed under 1 m/s, the pack at 14.8 V or more, no landing, failsafe or test pattern, and no recovery running.
 
+## The whole flip (flip_angle 360)
+
+One way round, with the momentum carried through, as quadcopters flip: a punch (the collective at `punch` of the weight under the attitude controller) until it rises at the speed that carries it through the turn and back to that height (g times the turn's planned time over 2), stopped early so the climb stays under the 5 m cap with the turn's start counted as no braking; the turn at `spin` of the weight (each motor at least `floor`), so the rotors' in-plane force and the sideways speed stay small; once the reference is upright, a catch at most `catch_most` of the weight while it rights, then the arrest and the hold. It flies its own tuned set (flip.c `flip_whole`); the small burst keeps `flip_defaults`. In the sim (refit plant and its variants, 3 m hold): 80-100% clean, no ground contact, the roll at about 1070 deg/s, the turn 0.7 s, the peak at 3.7 m (worst 4.3), the lowest 2.9 m (worst 2.6); the prediction for the first flight is sw/sim/models/predictions/2026-12-05T23-47Z_flip360.md. The 2026-11-12 flip (02:27 UTC) spun fine on the old whole-flip firmware and diverged in pitch in its full-thrust catch.
+
+Angles between a small burst and the whole turn are no real maneuver: stopping a roll at 90 or 180 degrees and coming back takes more roll authority than the motors give.
+
 ## Tumble recovery and Level (recover.c)
 
 With `recover_enable` 1 a drone past `tip_limit` in flight, a burst whose nose goes past 30 degrees from level while it turns, one past `tip_limit` in its arrest or grace, or a gyro at its full scale is righted instead of cut: the one attitude law toward upright at the drone's own heading, at the recovery's gains (`recover_defaults`), each motor at least 0.2 of the weight. Within `right_angle` and slow it hands to the attitude controller, leveling while the collective arrests the vertical speed, then to the hold. Not on the ground, not landing below 1 m, not in the first second airborne, at most 3 times an arming; a righting that is not upright in 2.5 s cuts (stop reason 10).
@@ -24,7 +30,7 @@ Level (radio.c `h`, the dashboard's Level button) starts the same recovery whate
 
 | setting | use |
 |---|---|
-| `flip_angle` | degrees, 0 refuses the request (default); 30, 60 and 90 have been simulated |
+| `flip_angle` | degrees, 0 refuses the request (default); 30 for the small burst, 360 for the whole flip |
 | `flip_height` | least hold height for the request (m) |
 | `recover_enable` | 1: recovery in place of the tip cut |
 | `tip_limit` | the tilt past which the cut or the recovery comes (degrees) |
@@ -51,3 +57,4 @@ burst90 did better while pitch took INDI's roll share during the burst (97% hove
 3. Level once in the hold, then land.
 4. `recover_enable` 1, `tip_limit` 30, a 35-degree roll step: the recovery takes it and hands back to the hold.
 5. `flip_angle` 30 from the 3 m hold under a 5 m ceiling, calm air, 10 m clear, STOP ready. Then 60.
+6. The whole flip: a fresh pack, calm air, `hover_climb` 3, `flip_height` 2.5, `hover_ceiling` 5, `recover_enable` 1, `flip_angle` 360. Clear 10 m around, most of it to the drone's right (it moves about 1 m right, up to 1.8). From a quiet hold, Flip once. STOP only if it is heading into something.

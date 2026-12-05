@@ -91,9 +91,12 @@ static void track_baro(RecoverRun *run, const RecoverInput *in) {
     run->baro_fit = mean_height + run->baro_rate * (mean_age + in->baro_latency);
 }
 
-// The barometer's backstop, on its raw reading whatever the estimates say: more than RECOVER_CEILING_MARGIN over the ceiling, the collective may at most stop the climb the barometer's rate shows (the arrest at that rate, at its gain), and without a rate hold hover's thrust. Never more than hover, and less while it still climbs; below the margin, no cap.
+// The barometer's cap on the collective, whatever the estimates say: once the climb would carry it to the cap, the collective may at most stop the climb the barometer's rate shows (the arrest at that rate, at its gain), and without a rate hold hover's thrust. Never more than hover, and less while it still climbs; below the margin, no cap.
 static float ceiling_cap(const RecoverRun *run, const RecoverParams *p, const RecoverInput *in, float upright) {
-    if (!(in->baro > in->ceiling + RECOVER_CEILING_MARGIN)) return INFINITY;
+    // The cap is FLIP_CEILING (the user's fixed 5 m) or the hold's ceiling if lower. Ahead by the climb the barometer's rate still carries it, braking at what the motors' idle leaves of gravity, so it stops under the cap less FLIP_ROOM_MARGIN; the raw reading over the cap itself always counts. Until 2026-12-05 it allowed 1 m over hover_ceiling, and on the sim's failed whole flips the righting climbed to 5.4 m.
+    float cap = fminf(in->ceiling, FLIP_CEILING), rising = isfinite(run->baro_rate) ? fmaxf(run->baro_rate, 0) : 0;
+    float height = isfinite(run->baro_fit) ? run->baro_fit : in->baro, braking = fmaxf(1 - 2 * p->idle, 0.05f) * GRAVITY;
+    if (!(height + rising * rising / (2 * braking) >= cap - FLIP_ROOM_MARGIN || in->baro > cap)) return INFINITY;
     return arrest(&in->authority, isfinite(run->baro_rate) ? fmaxf(run->baro_rate, 0) : 0, baro_gain(p, in), upright);
 }
 

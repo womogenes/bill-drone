@@ -7,6 +7,7 @@ fly runs the tree's own firmware through its flip_firmware harness (with the pac
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -73,7 +74,8 @@ def setup(prepared, harness=None):
     ranges = (math.radians(getattr(flight, "GYRO_RANGE", 2000.0)), getattr(flight, "ACCEL_RANGE", 2.0))
     data = json.loads(Path(prepared).read_text())
     FF.TRACE = True
-    name = "burst_closed_plant.json"
+    # Its own file per process: runs in parallel each fly their own plant.
+    name = f"burst_closed_plant_{os.getpid()}.json"
     (FF.R.A.MODELS / name).write_text(json.dumps(data["airframe"]))
     # The plant as saved: its own rotor drag (none where the hubs' aerodynamics carry it), no disturbance terms.
     FF.plant_of = lambda airframe: {"airframe": FF.R.A.model(airframe), "geometry": FF.R.A.geometry_of(FF.R.A.model(airframe)), "disturbances": [], "rotor_drag": tuple(FF.R.A.model(airframe).get("rotor_drag", (0.07, 0.2)))}

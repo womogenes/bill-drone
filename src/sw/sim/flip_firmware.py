@@ -71,7 +71,7 @@ RECOVER_LIMIT = True
 
 class Params(ctypes.Structure):
     _fields_ = [(name, ctypes.c_float) for name in ("right_angle", "handoff_rate", "timeout", "kv", "arrest_time", "floor", "ceiling", "servo_max", "slew", "throttle_cap", "gyro_ff", "yaw_ff",
-                                                       "ref_accel", "ref_rate", "ref_lead", "track_slack", "track_kp", "brake", "max_rate", "track_heading", "track_roll", "track_pitch", "track_yaw", "lift", "pitch_indi")]
+                                                       "ref_accel", "ref_rate", "ref_lead", "track_slack", "track_kp", "brake", "max_rate", "track_heading", "track_roll", "track_pitch", "track_yaw", "lift", "pitch_indi", "punch", "spin", "catch_most")]
 
 
 class Flip(ctypes.Structure):
@@ -141,6 +141,7 @@ library.recover_tick.argtypes = [ctypes.POINTER(RecoverRun), ctypes.POINTER(Reco
 library.flip_limit.argtypes = [ctypes.POINTER(Run), ctypes.c_bool, ctypes.c_float * 2, ctypes.c_float]
 library.flip_actuators.argtypes = [ctypes.POINTER(Output), ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float * 2, ctypes.c_float * 2]
 DEFAULTS = Params.in_dll(library, "flip_defaults")
+WHOLE = Params.in_dll(library, "flip_whole")
 RECOVER_DEFAULTS = RecoverParams.in_dll(library, "recover_defaults")
 # Command fields flight.Controller's configure leaves alone: the base throttle and attitude targets (radians), the thrust scales, and the hover gains' mass (flip_begin's weight).
 BASE, ROLL, PITCH, YAW = (6 + flight.TUNING_LAYOUT.index(key) for key in ("base_throttle", "roll", "pitch", "yaw_rate"))
@@ -251,8 +252,8 @@ def fly(job):
     job: settings, tilt offset, seed, runs, seconds, gyro and accelerometer range, flip_at, whether to ask for the flip, the airframe, the randomization, and optionally the flip's parameters (a dict on top of flip_defaults, for tuning) and options, what sw/sim/recover_firmware.py tests on top of the plant: "event" (a function of (rng, n) giving per run the time, attitude, body rates and vertical velocity the drone is put into, and whether level-and-hold is asked for then), "landing" (s after liftoff to start the link-loss landing; the event then comes at its height instead of its time), "recover" (recover.c RecoverParams on top of recover_defaults), "airframe" (factors on the drawn airframe's terms), "roll_thrust" (the roll authority's range, as randomization's, in place of the randomization's), "gyroscopic" (per run, the props' angular momentum per root newton of thrust, N·m·s/√N, + for the left prop spinning so it points up, for airframes without rotor_momentum), "deadband" (per run, the throttle under which an ESC stops its motor), "set" (airframe terms set outright after the draws), "recover_limit" (whether the recovery's throttles are slewed and capped, in place of RECOVER_LIMIT), "table" (the motors' thrust table, rows of throttle and N, in place of the firmware's), "geometry" (geometry terms set outright), "thrust_scale" (the firmware's thrust scales as set, instead of calibrated to each plant), "hover_mass" (the firmware's hover_mass as set, instead of the plant's mass), "sag" ((V0, k): the pack sags to V0 - k Σ T^1.5 over the motors' thrusts T in N, the table's thrusts scaled by (V / "table_volts")², the pack voltage each table row was measured at, and the firmware compensates as flight_rt.c does with the setting thrust_voltage).
     """
     settings, offset, seed, n, seconds, gyro_range, accel_range, flip_at, flipping, airframe, randomize = job[:11]
-    # The maneuver's parameters: flip.c's flip_defaults with the job's changes (job[11], a dict, for tuning).
-    params = Params.from_buffer_copy(DEFAULTS)
+    # The maneuver's parameters: flip.c's flip_defaults (flip_whole for a whole turn, as flip.c picks) with the job's changes (job[11], a dict, for tuning).
+    params = Params.from_buffer_copy(WHOLE if settings.get("flip_angle", 0) >= 359.9 else DEFAULTS)
     for key, value in (job[11] if len(job) > 11 else {}).items():
         setattr(params, key, value)
     options = job[12] if len(job) > 12 else {}

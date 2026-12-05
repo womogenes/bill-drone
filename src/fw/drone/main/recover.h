@@ -66,7 +66,7 @@ typedef struct {
     int cut;
     bool cancel_flip, owned, level;
     FlipOutput motors;
-    // The most collective (N) the barometer allows: INFINITY unless its raw reading is more than RECOVER_CEILING_MARGIN over the ceiling (recover.c ceiling_cap). With recover_enable flight_rt.c caps every collective it flies with it, the hold's included; the recovery's own already are.
+    // The most collective (N) the barometer allows: INFINITY unless the climb would carry it to the 5 m cap (recover.c ceiling_cap). With recover_enable flight_rt.c caps every collective it flies with it, the hold's included; the recovery's own already are.
     float cap;
     // reseed: a recovery whose vertical speed was no longer the accelerometer's ended, and the hold, whose height and climb rate integrate the same accelerometer, takes height (m) and climb_rate (m/s) from the barometer's line instead.
     bool reseed;
@@ -88,7 +88,5 @@ void recover_tick(RecoverRun *run, const RecoverParams *p, const RecoverInput *i
 #define RECOVER_MAX 3
 // No recovery until the attitude controller has been airborne this long (s): a takeoff that tips over still has its feet on the ground, where driving the motors would only roll it along the floor.
 #define RECOVER_AIRBORNE_S 1.0f
-// The user's rule for drone 1's height (2026-11-15): it holds at hover_ceiling (5 m at most) and may stray this far above it (m) briefly; past that, by the barometer's raw reading, no collective may climb (recover.c ceiling_cap).
-#define RECOVER_CEILING_MARGIN 1.0f
 // A landing recovers only above this height by the hold's estimate (m): below it the drone is at or near the ground, and the barometer may read 0.9 m high at contact (hover.c LAND_FINAL_HEIGHT's note).
 #define RECOVER_LAND_HEIGHT 1.0f

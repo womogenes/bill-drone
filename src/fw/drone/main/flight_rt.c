@@ -819,7 +819,7 @@ static void fly(Tick *t) {
         setpoint.target_roll = setpoint.target_pitch = 0;
         setpoint.base = collective_throttle(t->recovered.motors.collective);
     }
-    // With recover_enable, the barometer's backstop over the ceiling (recover.h RECOVER_CEILING_MARGIN) caps whatever collective is flown: the hold, the burst's arrest, leveling.
+    // With recover_enable, the barometer's cap (recover.c ceiling_cap, under the 5 m cap) caps whatever collective is flown: the hold, the burst's arrest, leveling.
     if (command.recover_enable >= 1 && isfinite(t->recovered.cap)) setpoint.base = fminf(setpoint.base, collective_throttle(t->recovered.cap));
     memcpy(setpoint.indi_share, indi_share, sizeof(setpoint.indi_share));
     memcpy(setpoint.unmodeled, indi.unmodeled, sizeof(setpoint.unmodeled));

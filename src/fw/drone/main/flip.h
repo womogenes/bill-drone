@@ -22,9 +22,13 @@ typedef struct {
     float lift;
     // The share of INDI's pitch estimate the burst takes while it owns the motors, whatever indi_pitch gives the hold: the estimate holds whatever moment the hold was carrying at the start (a CoM offset, the wind on the rotors) and the rotors' in-plane force as the turn builds speed (sw/sim/models/NOTES.md "INDI in the burst's pitch").
     float pitch_indi;
+    // The whole flip (flip_angle 360): it first climbs at punch of the weight until it rises at the speed that carries it through the turn and back to that height, g times the turn's planned time over 2 (the turn is near ballistic: its thrust points every way in turn); it spins at spin of the weight (each motor still at least floor), so the rotors' in-plane force and the sideways speed stay small; once the reference is upright it catches at most catch_most of the weight while it rights, before the arrest. The 2026-11-12 flip spun at 0.4 and caught at full thrust, and its pitch ran away in the catch.
+    float punch, spin, catch_most;
 } FlipParams;
 
 extern const FlipParams flip_defaults;
+// The whole flip's (flip_angle 360), which flip_tick flies in place of flip_defaults for a whole turn.
+extern const FlipParams flip_whole;
 // The burst's and the recovery's allocation gains in roll and pitch (FlipAuthority; angular acceleration per newton of differential thrust, per newton per radian of common tilt): their laws allocate with no model of the actuators' lags, and these are what they were tuned with (sw/sim/tune_flip.py, recover_firmware.py) on the plant that reproduces the 2026-11-15 bursts (the 07:13 burst30 flown again: nose +26/-12.5 degrees against the log's +33/-18.5, 0.25 m lost). They are not the airframe's authority (settings.def roll_authority), which INDI and the predictor estimate with through the actuators' fitted lags: 8.0 and 8.68 there, and with those as their gains the bursts on that plant were 1-5% clean (100% now) and the tip recovery 23% (57%) (sw/sim/models/NOTES.md "One model"). Their yaw is the airframe's (11.35, as tuned 11.34).
 #define FLIP_ROLL_AUTHORITY 13.5f
 #define FLIP_PITCH_AUTHORITY 16.8f
@@ -34,7 +38,7 @@ extern const FlipParams flip_defaults;
 #define FLIP_CEILING 5.0f
 #define FLIP_ROOM_MARGIN 0.3f
 
-enum { FLIP_IDLE, FLIP_TURN, FLIP_ARREST };
+enum { FLIP_IDLE, FLIP_PUNCH, FLIP_TURN, FLIP_ARREST };
 
 typedef struct {
     int stage;

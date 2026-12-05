@@ -27,7 +27,11 @@ const FlipParams flip_defaults = {
     .gyro_ff = 8.8625f, .yaw_ff = 1.6f,
     .ref_accel = 26.47f, .ref_rate = 11.42f, .ref_lead = 0.0701f, .track_slack = 1.212f,
     .track_kp = 6.525f, .brake = 8.0696f, .max_rate = 8.5717f, .track_heading = 0.384f, .track_roll = 13.16f, .track_pitch = 2.904f, .track_yaw = 2.984f, .lift = 2.0f, .pitch_indi = 1.0f,
+    .punch = 1.98f, .spin = 0.4f, .catch_most = 1.5f,
 };
+
+// The whole flip's own (flip_angle 360): tuned on drone-v0 with sw/sim/tune_flip.py --prepared on the refit plant (models/airframe_2026-12-05_prbs.json, william/indi-core) over its uncertainty, from a 3 m hold under the 5 m cap (sw/sim/models/NOTES.md "The whole flip"). The burst's set above stays for the small burst: these took burst30's nose to -47 degrees.
+const FlipParams flip_whole = {.right_angle = 0.5918f, .handoff_rate = 2.794f, .timeout = 1.975f, .kv = 15.0f, .arrest_time = 2.0f, .floor = 0.4934f, .ceiling = 1.23f, .servo_max = 0.2923f, .slew = 10000.0f, .throttle_cap = 1100.0f, .gyro_ff = 2.402f, .yaw_ff = 2.254f, .ref_accel = 80.0f, .ref_rate = 25.96f, .ref_lead = 0.0777f, .track_slack = 3.0f, .track_kp = 9.78f, .brake = 25.0f, .max_rate = 7.386f, .track_heading = 0.8064f, .track_roll = 40.0f, .track_pitch = 2.439f, .track_yaw = 3.724f, .lift = 2.0f, .pitch_indi = 1.0f, .punch = 1.746f, .spin = 0.2f, .catch_most = 0.9916f};
 
 // Each motor between floor and ceiling of the weight: the difference within what that allows, then the collective as asked where the difference leaves room. Each motor's thrust (N) into left and right.
 static void split(const FlipAllocation *r, const FlipAuthority *a, float roll, float collective, float *left, float *right) {
@@ -75,16 +79,37 @@ static float arrest(const FlipParams *p, const FlipAuthority *a, float vertical)
     return clampf(a->weight * (1 - p->kv * vertical / GRAVITY), ARREST_FLOOR * a->weight, ARREST_MOST * a->weight);
 }
 
-// At the height cap (Flip room): the height risen and what the vertical speed still carries it, braking at what ARREST_FLOOR of the weight leaves of gravity, reach the room less the margin.
-static bool capped(const Flip *flip) {
-    float rising = fmaxf(flip->vertical, 0);
-    return flip->risen + rising * rising / (2 * (1 - ARREST_FLOOR) * GRAVITY) >= flip->room - FLIP_ROOM_MARGIN;
+// At the height cap (Flip room): the height risen and what the vertical speed still carries it, braking at what thrust (of the weight) still pushes up leaves of gravity, reach the room less the margin. A burst brakes at ARREST_FLOOR; the whole flip's turn keeps at least both motors' floor, or spin if more, and its thrust points up through the turn's start.
+static bool capped(const Flip *flip, float thrust) {
+    float rising = fmaxf(flip->vertical, 0), braking = fmaxf(1 - thrust, 0.05f) * GRAVITY;
+    return flip->risen + rising * rising / (2 * braking) >= flip->room - FLIP_ROOM_MARGIN;
+}
+
+// The share of the weight the whole flip's turn pushes with at least: both motors' floor, or the spin's collective if more.
+static float turn_thrust(const FlipParams *p) {
+    return fmaxf(p->spin, 2 * p->floor);
 }
 
 // The reference's roll t into it (radians), its rate and its acceleration: up to speed with the acceleration a half sine averaging accel (so it starts and ends at zero, which the motors' lag can follow), coasting, and braking the same way to a stop at turn (up to the speed it can brake from in it), then back to zero the same way. True once it is back.
+// A whole turn (flip_angle 360) is one leg: it ends upright with the momentum spent, not back the way it came.
+static bool whole(float turn) {
+    return turn >= TWO_PI - 1e-3f;
+}
+
+// The time one leg of the reference takes (s).
+static float leg_time(float turn, float speed, float accel) {
+    float top = fminf(speed, sqrtf(accel * turn)), ramp = top / accel;
+    return 2 * ramp + (turn - top * ramp) / top;
+}
+
 static bool profile(float turn, float speed, float accel, float t, float *angle, float *rate, float *acc) {
     float top = fminf(speed, sqrtf(accel * turn)), ramp = top / accel, coast = (turn - top * ramp) / top, leg = 2 * ramp + coast;
     float sign = 1, start = 0;
+    if (t >= leg && whole(turn)) {
+        *angle = turn;
+        *rate = *acc = 0;
+        return true;
+    }
     if (t >= leg) {
         t -= leg;
         sign = -1;
@@ -147,8 +172,15 @@ static void track(Flip *flip, const FlipParams *p, const FlipAuthority *a, const
     float seen[3];
     flip_predicted(a, error, gyro, seen);
     attitude_rates(&g, error, rates, accels, seen, wanted);
-    float collective = a->weight / fmaxf(up[2], 1 / p->lift);
-    if (capped(flip) && flip->vertical > 0) collective = ARREST_FLOOR * a->weight / fmaxf(up[2], 0.5f);
+    float collective;
+    if (whole(flip->turn)) {
+        collective = done ? fminf(arrest(p, a, flip->vertical), p->catch_most * a->weight) : p->spin * a->weight;
+        // Near the cap while still rising, the least the allocation allows (each motor's floor): nothing more to lift it.
+        if (capped(flip, turn_thrust(p)) && flip->vertical > 0) collective = 0;
+    } else {
+        collective = a->weight / fmaxf(up[2], 1 / p->lift);
+        if (capped(flip, ARREST_FLOOR) && flip->vertical > 0) collective = ARREST_FLOOR * a->weight / fmaxf(up[2], 0.5f);
+    }
     float pitch_share = fmaxf(a->indi[1], p->pitch_indi);
     FlipAllocation r = {p->servo_max, p->floor, p->ceiling, p->gyro_ff * (1 - pitch_share), p->yaw_ff * (1 - a->indi[2]), pitch_share};
     flip_allocate(&r, a, wanted[0], gyroscopic(&r, a, wanted[0], wanted[1], collective, gyro[0]), wanted[2], collective, gyro[1], &flip->thrust, &flip->spread, dt, out);
@@ -183,6 +215,11 @@ const char *flip_refusal(const FlipCheck *c) {
     return NULL;
 }
 
+// The default set picks the whole flip's own for a whole turn; a set given in its place (the sim's tuning) is flown as given.
+static const FlipParams *params_of(const FlipRun *run) {
+    return run->params == &flip_defaults && whole(run->flip.turn) ? &flip_whole : run->params;
+}
+
 void flip_reset(FlipRun *run) {
     *run = (FlipRun){.since = -1, .params = &flip_defaults};
 }
@@ -192,7 +229,7 @@ void flip_begin(FlipRun *run, const Controller *controller, float height_integra
     run->since = -1;
     run->saved = *controller;
     run->height_integral = height_integral;
-    run->flip = (Flip){.stage = FLIP_TURN, .thrust = collective, .vertical = climb_rate, .turn = angle, .spread = NAN,
+    run->flip = (Flip){.stage = whole(angle) ? FLIP_PUNCH : FLIP_TURN, .thrust = collective, .vertical = climb_rate, .turn = angle, .spread = NAN,
                        .room = fminf(ceiling, FLIP_CEILING) - height};
     for (int i = 0; i < 4; i++) run->flip.q[i] = q[i];
 }
@@ -211,7 +248,7 @@ bool flip_gyro_only(const FlipRun *run) {
 }
 
 int flip_phase(const FlipRun *run) {
-    return run->flip.stage == FLIP_TURN ? 2 : run->flip.stage == FLIP_ARREST ? 3 : 0;
+    return run->flip.stage == FLIP_PUNCH ? 1 : run->flip.stage == FLIP_TURN ? 2 : run->flip.stage == FLIP_ARREST ? 3 : 0;
 }
 
 void flip_tick(FlipRun *run, const FlipAuthority *a, const float *q, const float *gyro, const float *accel, float dt, Controller *controller, float *height_integral, FlipOutput *out) {
@@ -219,7 +256,7 @@ void flip_tick(FlipRun *run, const FlipAuthority *a, const float *q, const float
     if (run->since >= 0) run->since += dt;
     Flip *flip = &run->flip;
     if (flip->stage == FLIP_IDLE) return;
-    const FlipParams *p = run->params;
+    const FlipParams *p = params_of(run);
     for (int i = 0; i < 4; i++) flip->q[i] = q[i];
     // The reference turns about the heading the drone has at its first tick.
     if (flip->stage == FLIP_TURN && flip->time == 0) flip->heading = quaternion_heading(q);
@@ -228,6 +265,21 @@ void flip_tick(FlipRun *run, const FlipAuthority *a, const float *q, const float
     float up[3];
     quaternion_up(flip->q, up);
     flip->vertical += ((up[0] * accel[0] + up[1] * accel[1] + up[2] * accel[2]) - 1) * GRAVITY * dt;
+    if (flip->stage == FLIP_PUNCH) {
+        // Under the attitude controller, the collective only: up to the rise that carries it through the turn, or the height cap, or the timeout.
+        out->collective_set = true;
+        out->collective = p->punch * a->weight;
+        // The cap with what the turn's start still carries it: until the reference has rolled a quarter turn (and the motors' lag after the punch) its thrust still points mostly up, so the climb goes on at the speed it has; only after that does it brake at what the turn's thrust leaves of gravity.
+        float quarter = 0, angle, rate, acc;
+        while (quarter < 1 && !profile(flip->turn, p->ref_rate, p->ref_accel, quarter, &angle, &rate, &acc) && angle < HALF_PI) quarter += 0.01f;
+        Flip ahead = *flip;
+        ahead.risen += fmaxf(flip->vertical, 0) * (quarter + FLIP_MOTOR_TAU);
+        if (flip->vertical >= GRAVITY * leg_time(flip->turn, p->ref_rate, p->ref_accel) / 2 || capped(&ahead, turn_thrust(p)) || flip->time > p->timeout) {
+            flip->stage = FLIP_TURN;
+            flip->time = 0;
+        }
+        return;
+    }
     if (flip->stage == FLIP_ARREST) {
         out->collective_set = true;
         out->collective = arrest(p, a, flip->vertical);
@@ -246,7 +298,7 @@ void flip_tick(FlipRun *run, const FlipAuthority *a, const float *q, const float
 }
 
 void flip_limit(FlipRun *run, bool recovering, float *throttle, float dt) {
-    const FlipParams *p = run->params;
+    const FlipParams *p = params_of(run);
     bool limited = flip_gyro_only(run) || recovering;
     for (int side = 0; side < 2; side++) {
         if (limited && throttle[side] > 0) {
