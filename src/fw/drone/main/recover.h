@@ -88,5 +88,7 @@ void recover_tick(RecoverRun *run, const RecoverParams *p, const RecoverInput *i
 #define RECOVER_MAX 3
 // No recovery until the attitude controller has been airborne this long (s): a takeoff that tips over still has its feet on the ground, where driving the motors would only roll it along the floor.
 #define RECOVER_AIRBORNE_S 1.0f
+// How far over the 5 m cap (or a lower hover_ceiling) a recovery may go when it really must (m): the user's rule, 2026-11-15 and again 2026-12-05 ("6m is acceptable if really needed"). Nothing plans to use it: the flip and the hold stay under the cap.
+#define RECOVER_EXCURSION 1.0f
 // A landing recovers only above this height by the hold's estimate (m): below it the drone is at or near the ground, and the barometer may read 0.9 m high at contact (hover.c LAND_FINAL_HEIGHT's note).
 #define RECOVER_LAND_HEIGHT 1.0f
