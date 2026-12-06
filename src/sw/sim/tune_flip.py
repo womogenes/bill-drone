@@ -154,6 +154,7 @@ def main():
     parser.add_argument("--set", default="", help="settings on top, name=value,... (flip_angle=60 flies every run at 60 degrees)")
     parser.add_argument("--bands", action="store_true", help="with --check: --n runs in each rotor_momentum band (MOMENTUM_BANDS), the left motor at LEFT_LOW to 1 of the right's, a summary per band")
     parser.add_argument("--prepared", type=Path, help="tune on a recorded flight's plant instead (a sw/sim/burst_closed.py prepare file): its settings as flown under --set, from the ground through its hold, the bursts alternating over ANGLES or --set's flip_angle")
+    parser.add_argument("--thrust-gain", type=float, nargs="+", default=[1.0], help="with --prepared: the plant's motors this much stronger than the stand's table; several spread the runs across them")
     parser.add_argument("--draws", default="{}", help="with --prepared: the plant's terms drawn per run, {term: [low, high]}")
     parser.add_argument("--robust", action="store_true", help="tune for the worst rotor_momentum band (robust_cost) over 0 to MOMENTUM_TOP with the left motor at LEFT_LOW to 1")
     args = parser.parse_args()
@@ -168,7 +169,8 @@ def main():
 
         def build(params, n, seed):
             # Half of the runs at each angle, every candidate on the same plants.
-            return [job for k, angle in enumerate(angles) for job in BC.jobs(harness, plant, flown, options, ranges, flip_at, n // len(angles), extra | {"flip_angle": angle}, draws, seed + 100 * k, params)]
+            gains = args.thrust_gain
+            return [job for k, angle in enumerate(angles) for i, gain in enumerate(gains) for job in BC.jobs(harness, plant, flown, options, ranges, flip_at, n // (len(angles) * len(gains)), extra | {"flip_angle": angle}, draws, seed + 100 * k + 10 * i, params, gain)]
     defaults = {name: getattr(FF.DEFAULTS, name) for name, *_ in FF.Params._fields_}
     # Forked workers (burst_closed.pool_of): --prepared's setup patches flip_firmware in this process.
     with multiprocessing.get_context("fork").Pool(args.workers) as pool:

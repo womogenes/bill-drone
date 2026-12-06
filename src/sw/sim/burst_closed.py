@@ -94,7 +94,7 @@ def pool_of(workers):
     return multiprocessing.get_context("fork").Pool(workers)
 
 
-def jobs(FF, name, flown, options, ranges, flip_at, n, overrides, draws, seed, params=None):
+def jobs(FF, name, flown, options, ranges, flip_at, n, overrides, draws, seed, params=None, thrust_gain=1.0):
     """n flip_firmware.fly jobs of the prepared flight, one run each: the settings as flown with overrides on top, the stand's thrust table, the firmware's scales and hover_mass as set, the plant's terms drawn per run (draws: {term: [low, high]}), and params over flip_defaults."""
     from sw.sim.flip_esc import STAND
     flown = flown | overrides
@@ -102,15 +102,16 @@ def jobs(FF, name, flown, options, ranges, flip_at, n, overrides, draws, seed, p
     out = []
     for k in range(n):
         drawn = {key: float(rng.uniform(*span)) for key, span in draws.items()}
-        job_options = options | {"table": STAND, "thrust_scale": flown.get("left_thrust_scale", 1.3), "hover_mass": flown.get("hover_mass", 1.02), "set": drawn}
+        # thrust_gain: the plant's motors this much stronger than the stand's table at every throttle (the drone hovers at a lower throttle than the sim: about 670/620 against 725/675 on 2026-12-05).
+        job_options = options | {"table": STAND * [1.0, thrust_gain], "thrust_scale": flown.get("left_thrust_scale", 1.3), "hover_mass": flown.get("hover_mass", 1.02), "set": drawn}
         out.append((flown, 0.0, seed + 1000 * k, 1, flip_at + 7.0, *ranges, flip_at, True, name, "none", params or {}, job_options))
     return out
 
 
-def fly(prepared, out, harness, n, overrides, draws, workers, seed, params=None):
+def fly(prepared, out, harness, n, overrides, draws, workers, seed, params=None, thrust_gain=1.0):
     """The prepared flight's burst flown n times by this tree's firmware."""
     FF, name, flown, options, ranges, flip_at, data = setup(prepared, harness)
-    batch = jobs(FF, name, flown, options, ranges, flip_at, n, overrides, draws, seed, params)
+    batch = jobs(FF, name, flown, options, ranges, flip_at, n, overrides, draws, seed, params, thrust_gain)
     with pool_of(workers) as pool:
         rows = [r | {"drawn": j[12]["set"]} for j, results in zip(batch, pool.map(FF.fly, batch, chunksize=1)) for r in results]
     runs = []
@@ -204,13 +205,14 @@ def main():
     parser.add_argument("--draws", default="{}")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--seed", type=int, default=7000)
+    parser.add_argument("--thrust-gain", type=float, default=1.0, help="the plant's motors this much stronger than the stand's table")
     parser.add_argument("--params", default="{}", help="the burst's parameters over flip_defaults, as JSON (a tune_flip --out file's content)")
     args = parser.parse_args()
     if args.action == "prepare":
         prepare(*args.paths)
     elif args.action == "fly":
         overrides = {k: float(v) for k, v in (item.split("=") for item in args.set.split(",") if item)}
-        fly(args.paths[0], args.paths[1], args.harness, args.n, overrides, json.loads(args.draws), args.workers, args.seed, json.loads(args.params))
+        fly(args.paths[0], args.paths[1], args.harness, args.n, overrides, json.loads(args.draws), args.workers, args.seed, json.loads(args.params), args.thrust_gain)
     elif args.action == "summary":
         for path in args.paths:
             summary(path)
