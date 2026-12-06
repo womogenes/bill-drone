@@ -1,0 +1,111 @@
+{
+ "motor_delay": 0.01784854717684036,
+ "right_motor_delay": 0.01784854717684036,
+ "motor_tau": 0.07997057489738507,
+ "right_motor_tau": 0.07997057489738507,
+ "right_thrust_gain": 1.067592,
+ "voltage_power": 1.42,
+ "differential_slope": 1.0,
+ "motor_start": 0.16,
+ "motor_tau_down": 0.0,
+ "motor_idle": 0.0,
+ "motor_floor": 0.0,
+ "motor_coast": 0.1865,
+ "coast_below": 150.0,
+ "motor_ceiling": 0.0,
+ "servo_delay": 0.03536069068964785,
+ "right_servo_delay": 0.03536069068964785,
+ "servo_wn": 19.820946340045495,
+ "right_servo_wn": 19.820946340045495,
+ "servo_zeta": 0.5474631636791278,
+ "servo_slew": 429.0258512630655,
+ "link_k": 0.5000001823245519,
+ "link_c": 0.3025034014915463,
+ "servo_inertia": 0.0011426771365620693,
+ "servo_compliance": 1.729531617792118e-07,
+ "left_play": 0.0,
+ "right_play": 0.0,
+ "left_band": 0.0,
+ "right_band": 0.0,
+ "band_k": 0.0,
+ "right_gain": 1.041818,
+ "prop_torque": -0.0009687004803219101,
+ "prop_momentum": 0.0,
+ "rotor_momentum": 0.0014800156352265097,
+ "inflow_damping": 0.0,
+ "edgewise_damping": 0.0,
+ "wash": 0.5893403720608767,
+ "wash_z": 0.020939,
+ "pitch_wake": 0.0,
+ "wake_tau": 0.771754,
+ "roll_pendulum": 0.0,
+ "pitch_pendulum": 0.0,
+ "drag_z_x": 0.128825,
+ "drag_z_y": 0.152306,
+ "speed_moment2": 0.0,
+ "tilt_speed": 0.0,
+ "tilt_push_speed": 0.0,
+ "roll_from_yaw": 0.056306128044146,
+ "yaw_from_roll": -0.017260905023084167,
+ "com_x": 0.000159,
+ "vx_pitch": 9.81,
+ "vx_drag": 0.0,
+ "vy_roll": -9.81,
+ "vy_drag": 0.0,
+ "tilt_push": 1.116913906742462,
+ "roll_push": 0.0,
+ "pitch_push": 0.0,
+ "yaw_push": 0.0,
+ "roll_push_sd": 1.0962,
+ "pitch_push_sd": 0.5964,
+ "yaw_push_sd": 0.2678,
+ "drone": "20:50:0d:8b:7e:68",
+ "geometry": "geometry_2026-11-12_raised.json",
+ "thrust_level": 1.2428,
+ "hover_thrust": [
+  4.1498,
+  4.1389
+ ],
+ "source": "2026-12-05 unified MAP fit (sw/sim/unified_map.py) over 17 training windows (the 11-12 flip's spin, the 11-15 burst60, today's two burst30s, roll and pitch doublets, both PRBS flights, the speed legs, the big-yaw segments) from airframe_2026-12-05_prbs.json, every term under a physical prior; posterior sd: {\"rotor_momentum\": 0.00087, \"servo_delay\": 0.0025, \"servo_slew\": 100.0, \"servo_deadband\": 0.13983, \"servo_wn\": 0.73668, \"servo_zeta\": 0.02531, \"servo_inertia\": 8e-05, \"flap_lever\": 0.01447, \"tilt_authority\": 0.04902, \"link_k\": 0.26814, \"link_c\": 0.11613, \"rotor_drag_h\": 0.00706, \"rotor_inflow\": 0.00903, \"servo_compliance\": 0.20013}",
+ "tilt_authority": 1.359285233961129,
+ "climb_inflow": 0.0,
+ "speed_range": 0.0,
+ "rotor_drag_h": 0.049069593552631185,
+ "rotor_inflow": 0.1564826571688206,
+ "momentum_tilt": 1.0,
+ "rotor_drag": [
+  0.0,
+  0.0
+ ],
+ "observer": {
+  "correlation": 26.331,
+  "sd": [
+   6.759,
+   11.987,
+   7.862
+  ],
+  "noise": [
+   0.804,
+   6.077,
+   9.57
+  ]
+ },
+ "configurations": {
+  "indoor_nobands": {
+   "motor_tau": 0.0919813649950596,
+   "right_motor_tau": 0.0919813649950596
+  },
+  "indoor_bands": {
+   "motor_tau": 0.0919813649950596,
+   "right_motor_tau": 0.0919813649950596
+  },
+  "bands_old_esc": {
+   "motor_tau": 0.0919813649950596,
+   "right_motor_tau": 0.0919813649950596
+  }
+ },
+ "flap_lever": 0.004925472221061239,
+ "inflow_recovery": 0.1929977240204511,
+ "inflow_steady": 0.21213887368755904,
+ "servo_deadband": 0.4979985146986783
+}
